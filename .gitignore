@@ -1,2 +1,4 @@
 node_modules/
 air-quality-data.jsonl
+artifacts/
+cache/

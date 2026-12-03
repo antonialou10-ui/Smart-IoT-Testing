@@ -1,11 +1,15 @@
 const mqtt = require("mqtt");
 const crypto = require("crypto");
 const fs = require("fs");
+const { getAirQualityContract } = require("./src/contractClient");
 
 const BROKER_URL = "mqtt://broker.hivemq.com";
 const TOPIC = "jaliko/smart-air/air/data";
+const DB_FILE = "air-quality-data.jsonl";
 
-const DB_FILE = "air-quality-data.jsonl";   
+
+
+const STORE_ALL_READINGS = true;
 
 const client = mqtt.connect(BROKER_URL, {
   connectTimeout: 10_000,
@@ -27,7 +31,7 @@ function validate(d) {
   if (!isNum(d.gasPpm) || d.gasPpm < 0 || d.gasPpm > 5000) {
     errors.push("gasPpm di luar rentang 0..5000");
   }
-  
+
   if (!isNum(d.temperature) || d.temperature < -40 || d.temperature > 80) {
     errors.push("temperature di luar rentang -40..80 °C");
   }
@@ -66,8 +70,27 @@ function saveToDatabase(record) {
   });
 }
 
-function sendToBlockchain(record) {
-  console.log("⛓️  [TODO] Catat ke blockchain, hash:", record.hash);
+
+let txQueue = Promise.resolve();
+function enqueueTx(fn) {
+  txQueue = txQueue.then(fn).catch((err) => {
+    console.error("❌ storeData tx failed:", err.message || err);
+  });
+  return txQueue;
+}
+
+
+async function storeOnChain(record) {
+  const { contract } = getAirQualityContract();
+
+  console.log("📌 Using contract:", contract.address);
+  console.log("🚀 Sending to blockchain:", record.deviceId, record.hash);
+
+  const tx = await contract.storeData(record.deviceId, record.hash);
+  console.log("✅ TX sent:", tx.hash);
+
+  const receipt = await tx.wait(1);
+  console.log("⛏️ TX mined block:", receipt.blockNumber, "status:", receipt.status);
 }
 
 client.on("connect", () => {
@@ -111,11 +134,17 @@ client.on("message", (topic, message) => {
     `✅ Valid | ${record.airQuality} | gas=${record.gasPpm} ppm | ` +
       `suhu=${record.temperature}°C | lembap=${record.humidity}%`
   );
+  console.log("🔐 SHA256 hash:", record.hash);
 
-  if (record.airQuality === "Buruk" || record.airQuality === "Berbahaya") {
-    console.log("🚨 Udara buruk terdeteksi!");
-    sendToBlockchain(record);
+  const isBad = record.airQuality === "Buruk" || record.airQuality === "Berbahaya";
+  if (isBad) console.log("🚨 Udara buruk terdeteksi!");
+
+
+  if (STORE_ALL_READINGS || isBad) {
+    enqueueTx(() => storeOnChain(record));
   }
 });
 
+client.on("reconnect", () => console.log("🔄 Reconnecting to broker..."));
 client.on("error", (err) => console.error("❌ MQTT error:", err.message));
+client.on("close", () => console.log("🔌 Connection closed"));
