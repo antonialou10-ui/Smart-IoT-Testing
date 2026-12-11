@@ -12,6 +12,7 @@
   "type": "commonjs",
   "dependencies": {
     "ethers": "^5.7.2",
+    "express": "^5.3.0",
     "mqtt": "^5.16.1"
   },
   "devDependencies": {

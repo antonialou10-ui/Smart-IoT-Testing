@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8" />
+  <title>Smart Air Quality IoT Dashboard</title>
+  <style>
+    body { font-family: system-ui, Arial; margin: 24px; background:#fafafa; color:#111; }
+    .titlebar { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:16px; }
+    h2 { margin: 0; display:flex; align-items:center; gap:10px; }
+    .grid { display:grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; }
+    .card { background:#fff; border:1px solid #e6e6e6; padding:16px; border-radius:12px; box-shadow: 0 1px 3px rgba(0,0,0,.04); margin-bottom:16px; }
+    .grid .card { margin-bottom:0; }
+    .muted { color:#666; font-size: 13px; }
+    .row { display:flex; gap:16px; flex-wrap:wrap; }
+    .stat { min-width: 160px; }
+    .stat b { display:block; font-size:13px; color:#555; margin-bottom:4px; }
+    .stat span { font-size: 20px; font-weight: 700; }
+    table { width:100%; border-collapse: collapse; background:#fff; border:1px solid #e6e6e6; border-radius:12px; overflow:hidden; }
+    th, td { border-bottom: 1px solid #f0f0f0; padding:10px; text-align:left; vertical-align: top; }
+    th { font-size: 13px; color:#444; background:#fcfcfc; }
+    .hash { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+    .pill { display:inline-block; padding:2px 10px; border-radius:999px; background:#f3f4f6; font-size:12px; }
+    .pill.ok { background:#dcfce7; color:#166534; }
+    .pill.mid { background:#fef9c3; color:#854d0e; }
+    .pill.bad { background:#ffedd5; color:#9a3412; }
+    .pill.danger { background:#fee2e2; color:#991b1b; }
+    .err { color: #b91c1c; font-size: 13px; }
+    .tablewrap { overflow-x:auto; }
+
+    /* Live indicator */
+    .livebox { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+    .live { display:inline-flex; align-items:center; gap:6px; padding:3px 12px; border-radius:999px; font-size:12px; font-weight:700; background:#f3f4f6; color:#444; }
+    .live .dot { width:9px; height:9px; border-radius:50%; background:#9ca3af; }
+    .live.st-live { background:#dcfce7; color:#166534; }
+    .live.st-live .dot { background:#16a34a; animation: pulse 1.4s infinite; }
+    .live.st-idle { background:#fef9c3; color:#854d0e; }
+    .live.st-idle .dot { background:#ca8a04; }
+    .live.st-offline { background:#fee2e2; color:#991b1b; }
+    .live.st-offline .dot { background:#dc2626; }
+    .live.st-paused { background:#e5e7eb; color:#374151; }
+    @keyframes pulse {
+      0%   { box-shadow: 0 0 0 0 rgba(22,163,74,.5); }
+      70%  { box-shadow: 0 0 0 7px rgba(22,163,74,0); }
+      100% { box-shadow: 0 0 0 0 rgba(22,163,74,0); }
+    }
+    @media (prefers-reduced-motion: reduce) { .live .dot { animation: none !important; } }
+
+    /* Filter bar */
+    .toolbar { display:flex; gap:16px; align-items:flex-end; flex-wrap:wrap; margin-bottom:12px; }
+    .toolbar label { display:flex; flex-direction:column; gap:4px; font-size:12px; color:#555; }
+    select, button { font: inherit; font-size:13px; padding:5px 10px; border:1px solid #d1d5db; border-radius:8px; background:#fff; color:#111; }
+    button { cursor:pointer; }
+    button:hover { background:#f9fafb; }
+
+    @media (max-width: 900px){ .grid{ grid-template-columns:1fr; } }
+  </style>
+</head>
+<body>
+
+  <div class="titlebar">
+    <h2>🌫️ Smart Air Quality IoT Dashboard</h2>
+    <div class="livebox">
+      <span id="live" class="live st-idle"><span class="dot"></span><span id="liveText">CONNECTING</span></span>
+      <span class="muted" id="liveDetail"></span>
+      <button id="pauseBtn" type="button">Pause</button>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <div class="row">
+        <div class="stat">
+          <b>Latest Block</b>
+          <span id="block">-</span>
+        </div>
+        <div class="stat">
+          <b>Total Records (on-chain)</b>
+          <span id="count">-</span>
+        </div>
+      </div>
+      <div class="muted" style="margin-top:10px;">
+        Contract: <span id="contractAddr">-</span>
+      </div>
+      <div class="err" id="chainError" style="margin-top:10px; display:none;"></div>
+    </div>
+
+    <div class="card">
+      <h3 style="margin:0 0 10px 0;">Latest Sensor Data (MQTT)</h3>
+      <div id="latestSensor" class="muted">Loading...</div>
+      <div class="muted" style="margin-top:10px;">
+        Updated at: <span id="latestUpdatedAt">-</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3 style="margin:0 0 10px 0;">Hash Integrity Check (Database vs Blockchain)</h3>
+    <div class="muted" style="margin-bottom:10px;">
+      Setiap data di database dihitung ulang hash-nya, lalu dicari di blockchain.
+      Ringkasan di bawah menghitung semua data yang diambil, tidak terpengaruh filter.
+    </div>
+
+    <div class="row" style="margin-bottom:12px;">
+      <div class="stat"><b>✅ Verified</b><span id="sumVerified">-</span></div>
+      <div class="stat"><b>❌ Tampered</b><span id="sumTampered">-</span></div>
+      <div class="stat"><b>⏳ Not on-chain</b><span id="sumMissing">-</span></div>
+    </div>
+
+    <div class="toolbar">
+      <label>Air quality
+        <select id="filterAQ">
+          <option value="all">All</option>
+          <option value="Baik">Baik</option>
+          <option value="Sedang">Sedang</option>
+          <option value="Buruk">Buruk</option>
+          <option value="Berbahaya">Berbahaya</option>
+        </select>
+      </label>
+      <label>Status
+        <select id="filterStatus">
+          <option value="all">All</option>
+          <option value="verified">✅ Verified</option>
+          <option value="tampered">❌ Tampered</option>
+          <option value="missing">⏳ Not on-chain</option>
+        </select>
+      </label>
+      <label>Show last
+        <select id="rowsSelect">
+          <option value="10">10 records</option>
+          <option value="25">25 records</option>
+          <option value="50">50 records</option>
+          <option value="100">100 records</option>
+        </select>
+      </label>
+      <span class="muted" id="filterInfo"></span>
+    </div>
+    <div class="err" id="dbError" style="margin-bottom:10px; display:none;"></div>
+
+    <div class="tablewrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Time</th>
+            <th>Device</th>
+            <th>Gas</th>
+            <th>Temp</th>
+            <th>Humidity</th>
+            <th>Air Quality</th>
+            <th>Hash (recomputed)</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody id="dbRecords"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3 style="margin:0 0 10px 0;">Stored Records (Blockchain)</h3>
+    <div class="muted" style="margin-bottom:10px;">
+      Showing last <span id="shownN2">10</span> transactions
+    </div>
+
+    <div class="tablewrap">
+      <table>
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Device</th>
+            <th>Hash</th>
+            <th>Block</th>
+            <th>Tx Hash</th>
+            <th>Timestamp</th>
+          </tr>
+        </thead>
+        <tbody id="records"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <script src="/ethers.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
