@@ -6,7 +6,7 @@ const sensorData = {
     timestamp: Date.now()
 };
 
-function hashData(data) {
+function hashData(data) {  // Hashing validation
     const dataString = JSON.stringify(data);
     return crypto.createHash('sha256').update(dataString).digest('hex');
 }
